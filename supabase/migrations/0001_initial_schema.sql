@@ -1,6 +1,5 @@
--- PetMatch v0.1 - Initial Supabase schema
--- Rulează acest script în Supabase SQL Editor.
--- Recomandare: rulează pe un proiect Supabase nou, gol.
+-- PetMatch v0.1 - Initial Supabase schema FIXED
+-- Rulează acest script în Supabase SQL Editor pe proiectul tău Supabase.
 
 create extension if not exists pgcrypto;
 
@@ -42,7 +41,7 @@ exception
   when duplicate_object then null;
 end $$;
 
--- 2. HELPER FUNCTIONS
+-- 2. BASIC HELPER FUNCTION
 
 create or replace function public.set_updated_at()
 returns trigger
@@ -52,20 +51,6 @@ begin
   new.updated_at = now();
   return new;
 end;
-$$;
-
-create or replace function public.is_admin()
-returns boolean
-language sql
-security definer
-set search_path = public
-as $$
-  select exists (
-    select 1
-    from public.profiles
-    where id = auth.uid()
-      and role = 'admin'
-  );
 $$;
 
 -- 3. TABLES
@@ -177,7 +162,24 @@ create table if not exists public.blocked_users (
   constraint blocked_users_no_self_block check (blocker_id <> blocked_user_id)
 );
 
--- 4. INDEXES
+-- 4. ADMIN HELPER FUNCTION
+-- Important: funcția asta se creează DUPĂ tabela profiles.
+
+create or replace function public.is_admin()
+returns boolean
+language sql
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.profiles
+    where id = auth.uid()
+      and role = 'admin'
+  );
+$$;
+
+-- 5. INDEXES
 
 create index if not exists profiles_city_idx on public.profiles(city);
 create index if not exists pets_owner_id_idx on public.pets(owner_id);
@@ -192,7 +194,7 @@ create index if not exists matches_user_b_id_idx on public.matches(user_b_id);
 create index if not exists messages_match_id_created_at_idx on public.messages(match_id, created_at);
 create index if not exists reports_status_idx on public.reports(status);
 
--- 5. UPDATED_AT TRIGGERS
+-- 6. UPDATED_AT TRIGGERS
 
 drop trigger if exists set_profiles_updated_at on public.profiles;
 create trigger set_profiles_updated_at
@@ -214,7 +216,7 @@ create trigger set_reports_updated_at
 before update on public.reports
 for each row execute function public.set_updated_at();
 
--- 6. AUTH TRIGGER: create profile + entitlements after signup
+-- 7. AUTH TRIGGER: create profile + entitlements after signup
 
 create or replace function public.handle_new_user()
 returns trigger
@@ -248,7 +250,7 @@ create trigger on_auth_user_created
 after insert on auth.users
 for each row execute function public.handle_new_user();
 
--- 7. STORAGE BUCKET FOR PET PHOTOS
+-- 8. STORAGE BUCKET FOR PET PHOTOS
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
@@ -263,7 +265,7 @@ set public = excluded.public,
     file_size_limit = excluded.file_size_limit,
     allowed_mime_types = excluded.allowed_mime_types;
 
--- 8. ENABLE RLS
+-- 9. ENABLE RLS
 
 alter table public.profiles enable row level security;
 alter table public.user_entitlements enable row level security;
@@ -275,7 +277,7 @@ alter table public.messages enable row level security;
 alter table public.reports enable row level security;
 alter table public.blocked_users enable row level security;
 
--- 9. DROP OLD POLICIES IF RE-RUNNING SCRIPT
+-- 10. DROP OLD POLICIES IF RE-RUNNING SCRIPT
 
 drop policy if exists profiles_select_authenticated on public.profiles;
 drop policy if exists profiles_insert_own on public.profiles;
@@ -314,7 +316,12 @@ drop policy if exists blocked_users_select_own on public.blocked_users;
 drop policy if exists blocked_users_insert_own on public.blocked_users;
 drop policy if exists blocked_users_delete_own on public.blocked_users;
 
--- 10. RLS POLICIES
+drop policy if exists pet_photos_storage_public_read on storage.objects;
+drop policy if exists pet_photos_storage_insert_own_folder on storage.objects;
+drop policy if exists pet_photos_storage_update_own_folder on storage.objects;
+drop policy if exists pet_photos_storage_delete_own_folder on storage.objects;
+
+-- 11. RLS POLICIES
 
 create policy profiles_select_authenticated
 on public.profiles
@@ -477,7 +484,6 @@ for select
 to authenticated
 using (user_a_id = auth.uid() or user_b_id = auth.uid() or public.is_admin());
 
--- În MVP, match-urile vor fi create ulterior prin RPC/Edge Function, nu direct din client.
 create policy matches_insert_admin_only
 on public.matches
 for insert
@@ -546,12 +552,7 @@ for delete
 to authenticated
 using (blocker_id = auth.uid());
 
--- 11. STORAGE POLICIES
-
-drop policy if exists pet_photos_storage_public_read on storage.objects;
-drop policy if exists pet_photos_storage_insert_own_folder on storage.objects;
-drop policy if exists pet_photos_storage_update_own_folder on storage.objects;
-drop policy if exists pet_photos_storage_delete_own_folder on storage.objects;
+-- 12. STORAGE POLICIES
 
 create policy pet_photos_storage_public_read
 on storage.objects
